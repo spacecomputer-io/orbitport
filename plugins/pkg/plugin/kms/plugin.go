@@ -115,7 +115,7 @@ func (p *Plugin) Encrypt(ctx context.Context, req *proto.EncryptRequest) (*proto
 	if err != nil {
 		return nil, err
 	}
-	//this takes this existing context, calls the function to "append" the kms specfic context
+	//This takes the existing context, calls the function to "append" the KMS specific context
 	//and pass that further to the provider
 	metricCtx := openbao.WithMetricLabels(ctx, openbao.MetricLabels{
 		Operation: "encrypt",

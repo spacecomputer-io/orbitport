@@ -98,7 +98,7 @@ func (c *Client) List(ctx context.Context, target string, into any) error {
 
 func (c *Client) do(req *http.Request, into any) error {
 	start := time.Now()
-	//delcare status label as default value of transport error, then update it if i get a response
+	//declare status label as default value of transport error, then update it if we get a response
 	statusLabel := "transport_error"
 	raw := req.Context().Value(metricLabelsKey{})
 	//define default values
@@ -126,7 +126,7 @@ func (c *Client) do(req *http.Request, into any) error {
 		return fmt.Errorf("openbao request failed: %w", err)
 	}
 
-	//convert status code to string after checking that there error IS empty.
+	//convert status code to string after checking that the error IS nil.
 	statusLabel = strconv.Itoa(resp.StatusCode)
 	defer func() {
 		_ = resp.Body.Close()

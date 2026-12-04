@@ -5,8 +5,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-//define metricLabelsKey (key) and MetricLabels (Value) so that these can be added to context
-//which then gets passed to do
+// Define metricLabelsKey (key) and MetricLabels (Value) so that these can be added to context
+// which then gets passed to do
 
 type MetricLabels struct {
 	Operation string
