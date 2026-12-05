@@ -3,7 +3,7 @@
 //! Like every e2e_* suite here, these need the stack already up and fail with
 //! connection-refused otherwise:
 //!
-//!   make devenv && make e2e-all
+//!   make devenv && make e2e-lazy
 //!
 //! Two regressions these guard, both found in review of the issuer work:
 //!
