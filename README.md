@@ -15,6 +15,7 @@ Orbitport is a unified gateway to space-based orbital services operated by Space
 
 - **KMS**: multi-tenant Key Management Service backed by OpenBao. Encrypt/decrypt with Transit (`AES_256_GCM96`), generate data keys and rotate keys (Transit only), sign with Transit (ECDSA P-256/P-384, Ed25519, RSA-4096), Ethereum (secp256k1, including EIP-191) and PQC ML-DSA (44/65/87), and store/retrieve JSON secrets through the KMS key-store. ML-KEM is disabled: `kms.Encapsulate`, `kms.Decapsulate` and ML-KEM key creation return an error. See the [`kms`](plugins/pkg/plugin/kms/README.md) plugin. Try it with the runnable use cases in [`examples/kms`](examples/kms/).
 - **Threshold KMS**: `kms_threshold.CoordinateDKG` runs distributed key generation across the OpenBao nodes of a configured group, served by the `threshold` plugin.
+- **spaceTEE**: Space Trusted Execution Environment. Planned.
 
 ## Architecture
 
