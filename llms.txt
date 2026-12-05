@@ -11,32 +11,44 @@
 ## Code layout
 
 - [gateway/](gateway/): Rust HTTP + JSON-RPC server (Warp + Tonic).
-  - [gateway/src/services/](gateway/src/services/): External service layer (`jrpc`).
+  - [gateway/src/services/](gateway/src/services/): External service layer: JSON-RPC dispatch (`jrpc`), `kms`, and `threshold` (behind the default-on `kms_threshold` feature).
   - [gateway/src/plugins.rs](gateway/src/plugins.rs): Plugin catalog and gRPC client wiring.
   - [gateway/src/filters.rs](gateway/src/filters.rs): Auth middleware and per-JWT rate limiter.
   - [gateway/src/metrics.rs](gateway/src/metrics.rs): Prometheus metrics.
-  - [gateway/build.rs](gateway/build.rs): `tonic-build` configuration; reads protos from top-level `proto/`.
-  - [gateway/tests/](gateway/tests/): Integration and end-to-end tests for the gateway.
-
-- [plugins/](plugins/): Go gRPC plugin services.  
+  - [gateway/build.rs](gateway/build.rs): `tonic-prost-build` configuration; reads protos from top-level `proto/`.
+  - [gateway/tests/](gateway/tests/): Integration and end-to-end tests for the gateway; `make e2e` runs the `e2e_*` suites, which start the dev compose stack if it is not running, except `e2e_pat`, which needs it already up.
+- [plugins/](plugins/): Go gRPC plugin services.
   - [plugins/cmd/plugin/](plugins/cmd/plugin/): Plugin dispatcher binary; selects implementation via `ORBITPORT_PLUGIN`.
   - [plugins/pkg/plugin/](plugins/pkg/plugin/): Plugin implementations (one subdir per plugin).
   - [plugins/pkg/core/health/](plugins/pkg/core/health/): gRPC dependency health-check waiter.
   - [plugins/proto/plugins/](plugins/proto/plugins/): Generated Go bindings for internal plugin protos.
 - [proto/](proto/): Protobuf source of truth.
-  - [proto/services/](proto/services/): External gateway service contracts
+  - [proto/services/](proto/services/): External gateway service contracts.
   - [proto/plugins/](proto/plugins/): Internal gRPC contracts between gateway and plugins.
+- [crates/](crates/): Shared Rust crates.
+  - [crates/kms-api/](crates/kms-api/): Public KMS contract and pure validation shared by the gateway and the MCP server.
+  - [crates/mcp-core/](crates/mcp-core/): MCP protocol handling and tool definitions, without transport or credentials.
+- [mcp/](mcp/): `kms-mcp`, a local stdio MCP server; each tool call is one request to the gateway JSON-RPC API, authenticated with the PAT in `ORBITPORT_PAT`.
+  - [mcp/README.md](mcp/README.md): Install, configuration, tool list and opt-in tools, protocol and errors.
+  - [mcp/CLIENT_SETUP.md](mcp/CLIENT_SETUP.md): Client configuration for Claude Desktop, Codex desktop, Claude Code CLI and Codex CLI.
 
 ## Plugins
 
 - [plugins/pkg/plugin/auth/README.md](plugins/pkg/plugin/auth/README.md): Fail-closed PAT validation for customer tokens; Auth0 for service tokens.
 - [plugins/pkg/plugin/authnoop/README.md](plugins/pkg/plugin/authnoop/README.md): Dev-only noop auth that accepts every token.
-- [plugins/pkg/plugin/kms/README.md](plugins/pkg/plugin/kms/README.md): Multi-tenant Key Management Service backed by OpenBao (Transit + Ethereum engines).
+- [plugins/pkg/plugin/account/README.md](plugins/pkg/plugin/account/README.md): Per-request credit gating against the dashboard backend: hold, then settle on success or release on failure.
+- [plugins/pkg/plugin/accountnoop/](plugins/pkg/plugin/accountnoop/): Dev-only noop account plugin that grants every hold, charges no credits and pins KMS tenancy to one configured tenant.
+- [plugins/pkg/plugin/patissuer/README.md](plugins/pkg/plugin/patissuer/README.md): Mints PATs as ES256 JWS and serves the JWKS over gRPC; signing key is local or in OpenBao Transit.
+- [plugins/pkg/plugin/jwks/README.md](plugins/pkg/plugin/jwks/README.md): Publishes the patissuer public key set at `GET /.well-known/jwks.json`; holds no key material.
+- [plugins/pkg/plugin/kms/README.md](plugins/pkg/plugin/kms/README.md): Multi-tenant Key Management Service backed by OpenBao (Transit, Ethereum and PQC engines), plus a per-tenant key store for JSON secrets on KV v2.
+- [plugins/pkg/plugin/threshold/](plugins/pkg/plugin/threshold/): Coordinates threshold-key DKG across the OpenBao nodes of a group (`CoordinateDkg`).
 
 ## Compose stacks
 
 - [docker-compose.yaml](docker-compose.yaml): KMS-only stack with the real auth (PAT) and account plugins; needs Auth0 and dashboard settings in `.env`.
-- [dev.docker-compose.yaml](dev.docker-compose.yaml): Dev stack with `authnoop`; no external credentials needed.
+- [dev.docker-compose.yaml](dev.docker-compose.yaml): Dev stack with `authnoop`, `accountnoop` and the threshold plugin on three OpenBao nodes; no Auth0 or dashboard credentials needed.
+- [local-account.compose.yaml](local-account.compose.yaml): Overlay on the dev stack that swaps in the real `auth` and `account` plugins against a dashboard backend running on the host; needs the account M2M client ID and secret, and `local-pat.compose.yaml` on top for customer tokens to authenticate.
+- [local-pat.compose.yaml](local-pat.compose.yaml): Overlay on the dev stack that swaps `authnoop` for the real `auth` plugin with PAT verification enabled.
 
 ## Other
 
