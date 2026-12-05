@@ -5,8 +5,8 @@
 ## Entrypoints
 
 - [README.md](README.md): User-facing intro, services overview, quickstart, HTTP/JSON-RPC API.
-- [CONTEXT.md](CONTEXT.md): Deep architecture, repository layout, full env-var reference, protobuf workflow, test profiles, CI/CD.
-- [.example.env](.example.env): Credentials needed to run the production compose stack against real upstreams.
+- [CONTEXT.md](CONTEXT.md): Deep architecture, repository layout, full env-var reference, protobuf workflow, testing, CI/CD.
+- [.example.env](.example.env): Auth0, PAT and account settings that `docker-compose.yaml` needs, plus optional OpenBao plugin and threshold overrides.
 
 ## Code layout
 
