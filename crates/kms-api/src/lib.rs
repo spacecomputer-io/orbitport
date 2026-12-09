@@ -674,10 +674,10 @@ fn ethereum_capability() -> SchemeCapability {
 fn pqc_capability() -> SchemeCapability {
     SchemeCapability {
         supports_list_keys: true,
-        supports_disable_key: false,
-        supports_enable_key: false,
-        supports_schedule_key_deletion: false,
-        supports_cancel_key_deletion: false,
+        supports_disable_key: true,
+        supports_enable_key: true,
+        supports_schedule_key_deletion: true,
+        supports_cancel_key_deletion: true,
         scheme: Scheme::Pqc.as_str().to_string(),
         key_specs: vec![KeySpec::MlDsa44, KeySpec::MlDsa65, KeySpec::MlDsa87]
             .into_iter()

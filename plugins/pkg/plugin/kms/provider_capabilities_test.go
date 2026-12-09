@@ -19,7 +19,7 @@ func TestRequireDeleteKeyProvider(t *testing.T) {
 	} {
 		t.Run(test.scheme, func(t *testing.T) {
 			deleter, err := requireDeleteKeyProvider(test.provider, test.scheme)
-			if test.scheme == schemeTransit {
+			if test.scheme == schemeTransit || test.scheme == schemePQC {
 				require.NoError(t, err)
 				require.Same(t, test.provider, deleter)
 				return

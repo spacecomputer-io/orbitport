@@ -125,6 +125,10 @@ func (f *lifecycleFixture) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, metaPrefix) && r.Method == http.MethodDelete:
 		delete(f.kv, dataPrefix+strings.TrimPrefix(path, metaPrefix))
 		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodDelete && (strings.HasPrefix(path, "/v1/pqc/mldsa/keys/") || strings.HasPrefix(path, "/v1/pqc/mlkem/keys/")):
+		_, key, _ := strings.Cut(path, "/keys/")
+		delete(f.material, key)
+		w.WriteHeader(http.StatusNoContent)
 	case strings.HasPrefix(path, "/v1/transit/keys/"):
 		key := strings.TrimPrefix(path, "/v1/transit/keys/")
 		if r.Method == http.MethodGet {
@@ -325,13 +329,46 @@ func TestLifecycleRejectsOtherTenantsAndEngines(t *testing.T) {
 	f.add(t, "a", "key", schemeTransit)
 	_, err := p.DisableKey(context.Background(), &proto.DisableKeyRequest{ClientId: "b", KeyId: "kms:key"})
 	require.Equal(t, codes.PermissionDenied, status.Code(err))
-	for _, scheme := range []string{schemeEthereum, schemePQC} {
-		record := f.add(t, "a", strings.ToLower(scheme), scheme)
-		_, err = p.DisableKey(context.Background(), &proto.DisableKeyRequest{ClientId: "a", KeyId: record.KeyID})
-		require.Equal(t, codes.Unimplemented, status.Code(err))
-		_, err = p.ScheduleKeyDeletion(context.Background(), &proto.ScheduleKeyDeletionRequest{ClientId: "a", KeyId: record.KeyID})
-		require.Equal(t, codes.Unimplemented, status.Code(err))
-		require.True(t, f.material[record.ProviderKey])
+	record := f.add(t, "a", "ethereum", schemeEthereum)
+	_, err = p.DisableKey(context.Background(), &proto.DisableKeyRequest{ClientId: "a", KeyId: record.KeyID})
+	require.Equal(t, codes.Unimplemented, status.Code(err))
+	_, err = p.ScheduleKeyDeletion(context.Background(), &proto.ScheduleKeyDeletionRequest{ClientId: "a", KeyId: record.KeyID})
+	require.Equal(t, codes.Unimplemented, status.Code(err))
+	require.True(t, f.material[record.ProviderKey])
+}
+
+func TestPQCKeyDeletionLifecycle(t *testing.T) {
+	for _, test := range []struct {
+		family   string
+		keySpec  string
+		keyUsage string
+	}{
+		{family: "mldsa", keySpec: keySpecMLDSA65, keyUsage: signVerifyUsage},
+		{family: "mlkem", keySpec: keySpecMLKEM768, keyUsage: keyAgreementUsage},
+	} {
+		t.Run(test.family, func(t *testing.T) {
+			p, f := newLifecycleFixture(t)
+			record := f.add(t, "a", "key", schemePQC)
+			record.KeySpec = test.keySpec
+			record.KeyUsage = test.keyUsage
+			f.save(t, record)
+			deleteRequest := "DELETE /v1/pqc/" + test.family + "/keys/" + record.ProviderKey
+
+			scheduled, err := p.ScheduleKeyDeletion(context.Background(), &proto.ScheduleKeyDeletionRequest{ClientId: "a", KeyId: record.KeyID})
+			require.NoError(t, err)
+			require.Equal(t, keyStatePendingDeletion, scheduled.KeyMetadata.GetKeyState())
+			if test.family == "mldsa" {
+				_, err = p.Sign(context.Background(), &proto.SignRequest{ClientId: "a", KeyId: record.KeyID, Message: "aA==", SigningAlgorithm: signingAlgorithmMLDSA})
+				require.Equal(t, codes.FailedPrecondition, status.Code(err))
+				require.Equal(t, "key is pending deletion", status.Convert(err).Message())
+			}
+
+			p.now = func() time.Time { return time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC) }
+			p.sweepDeletedKeys(context.Background())
+			require.Equal(t, 1, f.requestCount(deleteRequest))
+			require.False(t, f.material[record.ProviderKey])
+			require.NotContains(t, f.kv, "/v1/secret/data/kms/metadata/"+tenantNamespace("a")+"/"+record.KeyID)
+		})
 	}
 }
 

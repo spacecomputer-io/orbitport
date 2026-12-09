@@ -257,7 +257,7 @@ pub fn registry() -> Vec<ToolSpec> {
             allow: Some("disable-key"),
             read_only: false,
             destructive: true,
-            description: "Disable a TRANSIT key without deleting its key material."
+            description: "Disable a TRANSIT or PQC key without deleting its key material."
         ),
         tool!(
             "kms_enable_key", "kms.EnableKey", EnableKeyRequest, EnableKeyResponse,
@@ -265,7 +265,7 @@ pub fn registry() -> Vec<ToolSpec> {
             allow: Some("enable-key"),
             read_only: false,
             destructive: true,
-            description: "Enable a disabled TRANSIT key. Pending deletion must be cancelled first."
+            description: "Enable a disabled TRANSIT or PQC key. Pending deletion must be cancelled first."
         ),
         tool!(
             "kms_schedule_key_deletion", "kms.ScheduleKeyDeletion", ScheduleKeyDeletionRequest, ScheduleKeyDeletionResponse,
@@ -273,7 +273,7 @@ pub fn registry() -> Vec<ToolSpec> {
             allow: Some("schedule-key-deletion"),
             read_only: false,
             destructive: true,
-            description: "Disable a TRANSIT key and schedule irreversible deletion after 7 to 30 days. Omitted PendingWindowInDays uses the server's configured default."
+            description: "Disable a TRANSIT or PQC key and schedule irreversible deletion after 7 to 30 days. Omitted PendingWindowInDays uses the server's configured default."
         ),
         tool!(
             "kms_cancel_key_deletion", "kms.CancelKeyDeletion", CancelKeyDeletionRequest, CancelKeyDeletionResponse,
@@ -281,7 +281,7 @@ pub fn registry() -> Vec<ToolSpec> {
             allow: Some("cancel-key-deletion"),
             read_only: false,
             destructive: true,
-            description: "Cancel TRANSIT deletion before its deadline. The key remains disabled until explicitly enabled."
+            description: "Cancel deletion of a TRANSIT or PQC key before its deadline. The key remains disabled until explicitly enabled."
         ),
         tool!(
             "kms_get_capabilities",

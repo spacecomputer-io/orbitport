@@ -14,23 +14,15 @@ fn all_policy() -> ToolPolicy {
 #[test]
 fn lifecycle_schemas_server_defaults_annotations_and_invalid_arguments() {
     for capability in orbitport_kms_api::KmsValidation::get_capabilities().schemes {
+        let supports_lifecycle = matches!(capability.scheme.as_str(), "TRANSIT" | "PQC");
         assert!(capability.supports_list_keys);
-        assert_eq!(
-            capability.supports_disable_key,
-            capability.scheme == "TRANSIT"
-        );
-        assert_eq!(
-            capability.supports_enable_key,
-            capability.scheme == "TRANSIT"
-        );
+        assert_eq!(capability.supports_disable_key, supports_lifecycle);
+        assert_eq!(capability.supports_enable_key, supports_lifecycle);
         assert_eq!(
             capability.supports_schedule_key_deletion,
-            capability.scheme == "TRANSIT"
+            supports_lifecycle
         );
-        assert_eq!(
-            capability.supports_cancel_key_deletion,
-            capability.scheme == "TRANSIT"
-        );
+        assert_eq!(capability.supports_cancel_key_deletion, supports_lifecycle);
     }
     let listed = serde_json::to_value(all_policy().definitions()).unwrap();
     let tool = |name: &str| {

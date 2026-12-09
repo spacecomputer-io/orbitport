@@ -20,6 +20,19 @@ func newPQCProvider(client *openBaoClient) kmsProvider {
 	return &pqcProvider{client: client}
 }
 
+func (p *pqcProvider) DeleteKey(ctx context.Context, metadata *keyMetadataRecord) error {
+	var family string
+	switch {
+	case isPQCSigningKey(metadata.KeySpec):
+		family = "mldsa"
+	case isPQCKEMKey(metadata.KeySpec):
+		family = "mlkem"
+	default:
+		return fmt.Errorf("unsupported PQC KeySpec %q", metadata.KeySpec)
+	}
+	return p.client.Delete(ctx, p.client.pqcPath(family, "keys", metadata.backendKey()), nil)
+}
+
 func (p *pqcProvider) CreateKey(ctx context.Context, req *proto.CreateKeyRequest, keyID string, now time.Time) (*keyMetadataRecord, error) {
 	if err := validatePQCKeyUsage(req.KeySpec, req.KeyUsage); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
