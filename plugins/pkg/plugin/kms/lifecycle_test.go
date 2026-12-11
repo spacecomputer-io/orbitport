@@ -125,7 +125,10 @@ func (f *lifecycleFixture) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, metaPrefix) && r.Method == http.MethodDelete:
 		delete(f.kv, dataPrefix+strings.TrimPrefix(path, metaPrefix))
 		w.WriteHeader(http.StatusNoContent)
-	case r.Method == http.MethodDelete && (strings.HasPrefix(path, "/v1/pqc/mldsa/keys/") || strings.HasPrefix(path, "/v1/pqc/mlkem/keys/")):
+	case r.Method == http.MethodDelete &&
+		(strings.HasPrefix(path, "/v1/pqc/mldsa/keys/") ||
+			strings.HasPrefix(path, "/v1/pqc/mlkem/keys/") ||
+			strings.HasPrefix(path, "/v1/ethereum/keys/")):
 		_, key, _ := strings.Cut(path, "/keys/")
 		delete(f.material, key)
 		w.WriteHeader(http.StatusNoContent)
@@ -329,12 +332,33 @@ func TestLifecycleRejectsOtherTenantsAndEngines(t *testing.T) {
 	f.add(t, "a", "key", schemeTransit)
 	_, err := p.DisableKey(context.Background(), &proto.DisableKeyRequest{ClientId: "b", KeyId: "kms:key"})
 	require.Equal(t, codes.PermissionDenied, status.Code(err))
-	record := f.add(t, "a", "ethereum", schemeEthereum)
+	record := f.add(t, "a", "unknown", "UNKNOWN")
 	_, err = p.DisableKey(context.Background(), &proto.DisableKeyRequest{ClientId: "a", KeyId: record.KeyID})
 	require.Equal(t, codes.Unimplemented, status.Code(err))
 	_, err = p.ScheduleKeyDeletion(context.Background(), &proto.ScheduleKeyDeletionRequest{ClientId: "a", KeyId: record.KeyID})
 	require.Equal(t, codes.Unimplemented, status.Code(err))
 	require.True(t, f.material[record.ProviderKey])
+}
+
+func TestEthereumKeyDeletionLifecycle(t *testing.T) {
+	p, f := newLifecycleFixture(t)
+	record := f.add(t, "a", "key", schemeEthereum)
+	record.KeySpec = keySpecECCSecgP256K1
+	record.KeyUsage = signVerifyUsage
+	f.save(t, record)
+
+	scheduled, err := p.ScheduleKeyDeletion(context.Background(), &proto.ScheduleKeyDeletionRequest{ClientId: "a", KeyId: record.KeyID})
+	require.NoError(t, err)
+	require.Equal(t, keyStatePendingDeletion, scheduled.KeyMetadata.GetKeyState())
+	_, err = p.Sign(context.Background(), &proto.SignRequest{ClientId: "a", KeyId: record.KeyID, Message: "aA==", SigningAlgorithm: signingAlgorithmEthereumSecp256k1})
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Equal(t, "key is pending deletion", status.Convert(err).Message())
+
+	p.now = func() time.Time { return time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC) }
+	p.sweepDeletedKeys(context.Background())
+	require.Equal(t, 1, f.requestCount("DELETE /v1/ethereum/keys/"+record.ProviderKey))
+	require.False(t, f.material[record.ProviderKey])
+	require.NotContains(t, f.kv, "/v1/secret/data/kms/metadata/"+tenantNamespace("a")+"/"+record.KeyID)
 }
 
 func TestPQCKeyDeletionLifecycle(t *testing.T) {

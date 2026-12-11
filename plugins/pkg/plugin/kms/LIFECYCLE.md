@@ -14,7 +14,7 @@ sorting and pagination happen in the plugin, without per-key reads. The backend
 still returns the whole folder. NextToken is opaque and null on the last page.
 Listing is not a snapshot across concurrent changes, missing folders return [].
 
-## Transit and PQC Lifecycle
+## Transit, PQC and Ethereum Lifecycle
 
 These methods accept KeyId (canonical ID or alias), returning updated KeyMetadata:
 
@@ -27,7 +27,7 @@ These methods accept KeyId (canonical ID or alias), returning updated KeyMetadat
 
 Other engines return Unimplemented before mutation. Transit crypto and rotation
 check state before engine calls. Decrypt checks ciphertext ownership first.
-PQC also checks state before signing or performing key agreement.
+Ethereum and PQC check state before signing. PQC also checks state before key agreement.
 Metadata/public-key reads remain allowed while material exists. In-flight requests
 cannot be recalled.
 
@@ -87,6 +87,6 @@ stale entries are normal cleanup.
 
 ## OpenBao Permissions
 
-The deletion worker needs `delete` on Transit `keys/*`, PQC `mldsa/keys/*` and
-`mlkem/keys/*`, and KV `metadata/kms/*`.
+The deletion worker needs `delete` on Transit and Ethereum `keys/*`, PQC
+`mldsa/keys/*` and `mlkem/keys/*`, and KV `metadata/kms/*`.
 Without it, due keys stay in PENDING_DELETION and each sweep records a failure.

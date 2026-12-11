@@ -288,7 +288,7 @@ components:
     KmsLifecycleParams:
       type: object
       required: [KeyId]
-      description: Params for kms.DisableKey, kms.EnableKey and kms.CancelKeyDeletion. These lifecycle mutations support TRANSIT and PQC keys.
+      description: Params for kms.DisableKey, kms.EnableKey and kms.CancelKeyDeletion. These lifecycle mutations support TRANSIT, PQC and ETHEREUM keys.
       properties:
         KeyId:
           type: string

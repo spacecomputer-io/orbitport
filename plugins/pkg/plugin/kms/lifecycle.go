@@ -47,7 +47,7 @@ func kmsBackendStatus(operation string, err error) error {
 }
 
 func supportsKeyLifecycle(scheme string) bool {
-	return scheme == schemeTransit || scheme == schemePQC
+	return scheme == schemeTransit || scheme == schemePQC || scheme == schemeEthereum
 }
 
 func validLifecycleState(record *keyMetadataRecord) bool {
@@ -108,7 +108,7 @@ func (p *Plugin) lifecycleMetadata(ctx context.Context, clientID, keyID string) 
 		return nil, status.Error(codes.FailedPrecondition, "key lifecycle metadata is invalid")
 	}
 	if !supportsKeyLifecycle(record.Scheme) {
-		return nil, status.Error(codes.Unimplemented, "key lifecycle operations support TRANSIT and PQC only")
+		return nil, status.Error(codes.Unimplemented, "key lifecycle operations support TRANSIT, PQC and ETHEREUM only")
 	}
 	expectedBackend, err := scopedBackendKey(clientID, strings.TrimPrefix(resolved, "kms:"))
 	if err != nil || record.backendKey() != expectedBackend {

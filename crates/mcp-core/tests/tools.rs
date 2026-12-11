@@ -14,7 +14,8 @@ fn all_policy() -> ToolPolicy {
 #[test]
 fn lifecycle_schemas_server_defaults_annotations_and_invalid_arguments() {
     for capability in orbitport_kms_api::KmsValidation::get_capabilities().schemes {
-        let supports_lifecycle = matches!(capability.scheme.as_str(), "TRANSIT" | "PQC");
+        let supports_lifecycle =
+            matches!(capability.scheme.as_str(), "TRANSIT" | "PQC" | "ETHEREUM");
         assert!(capability.supports_list_keys);
         assert_eq!(capability.supports_disable_key, supports_lifecycle);
         assert_eq!(capability.supports_enable_key, supports_lifecycle);
