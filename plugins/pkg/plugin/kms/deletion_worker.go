@@ -122,8 +122,8 @@ func (p *Plugin) deleteScheduledKey(ctx context.Context, tenant, entry, keyID st
 		!validLifecycleState(record) || record.metadataRevision == 0 {
 		return fmt.Errorf("invalid scheduled deletion metadata")
 	}
-	if record.Scheme != schemeTransit {
-		return fmt.Errorf("scheduled deletion supports TRANSIT only")
+	if !supportsKeyLifecycle(record.Scheme) {
+		return fmt.Errorf("scheduled deletion supports TRANSIT, PQC and ETHEREUM only")
 	}
 	provider, err := p.providerForScheme(record.Scheme)
 	if err != nil {

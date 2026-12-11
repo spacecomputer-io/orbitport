@@ -22,6 +22,10 @@ func newEthereumProvider(client *openBaoClient) kmsProvider {
 	return &ethereumProvider{client: client}
 }
 
+func (p *ethereumProvider) DeleteKey(ctx context.Context, metadata *keyMetadataRecord) error {
+	return p.client.Delete(ctx, p.client.ethereumPath("keys", metadata.backendKey()), nil)
+}
+
 func (p *ethereumProvider) CreateKey(ctx context.Context, req *proto.CreateKeyRequest, keyID string, now time.Time) (*keyMetadataRecord, error) {
 	if err := validateEthereumKeyUsage(req.KeySpec, req.KeyUsage); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())

@@ -14,7 +14,7 @@ sorting and pagination happen in the plugin, without per-key reads. The backend
 still returns the whole folder. NextToken is opaque and null on the last page.
 Listing is not a snapshot across concurrent changes, missing folders return [].
 
-## Transit Lifecycle
+## Transit, PQC and Ethereum Lifecycle
 
 These methods accept KeyId (canonical ID or alias), returning updated KeyMetadata:
 
@@ -27,8 +27,9 @@ These methods accept KeyId (canonical ID or alias), returning updated KeyMetadat
 
 Other engines return Unimplemented before mutation. Transit crypto and rotation
 check state before engine calls. Decrypt checks ciphertext ownership first.
+Ethereum and PQC check state before signing. PQC also checks state before key agreement.
 Metadata/public-key reads remain allowed while material exists. In-flight requests
-cannot be recalled, non-Transit crypto behavior is unchanged.
+cannot be recalled.
 
 KeyMetadata adds nullable KeyState and DeletionDate. Legacy stored records derive
 state from Enabled in memory, without a bulk migration. Invalid lifecycle records
@@ -71,8 +72,8 @@ Schedule writes its index before CAS-updating metadata. An interrupted write kee
 the entry because the metadata may have committed. Cancel updates metadata first
 and best-effort deletes only its original entry. Stale entries cannot delete keys.
 
-Due deletion order is CAS claim, tombstone, Transit config deletion_allowed=true,
-permanent Transit DELETE, all KV metadata versions, then index removal. Every
+Due deletion order is CAS claim, tombstone, `deletion_allowed=true` for Transit,
+permanent engine DELETE, all KV metadata versions, then index removal. Every
 destructive reference is validated against its tenant. This uses neither Transit
 soft-delete nor an OpenBao TTL. Tombstones contain no material/public key and
 permanently block alias reuse by the tenant across all schemes.
@@ -86,5 +87,6 @@ stale entries are normal cleanup.
 
 ## OpenBao Permissions
 
-The deletion worker needs `delete` on Transit `keys/*` and on KV `metadata/kms/*`.
+The deletion worker needs `delete` on Transit and Ethereum `keys/*`, PQC
+`mldsa/keys/*` and `mlkem/keys/*`, and KV `metadata/kms/*`.
 Without it, due keys stay in PENDING_DELETION and each sweep records a failure.
