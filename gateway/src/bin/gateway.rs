@@ -21,8 +21,8 @@ struct Args {
 
     #[clap(long, env = "ORBITPORT_KMS_PLUGIN")]
     kms_plugin: String,
-    /// Off by default: KMS-only deployments do not run the threshold plugin
-    #[cfg(feature = "kms_threshold")]
+    /// Off by default: KMS-only deployments do not run the threshold plugin.
+    /// Refused at startup by a build without the kms_threshold feature
     #[clap(long, env = "ORBITPORT_THRESHOLD_ENABLED", default_value = "false")]
     threshold_enabled: bool,
     /// Required when ORBITPORT_THRESHOLD_ENABLED=true
@@ -74,6 +74,17 @@ fn validate_pat_revocation_gating(
          path). Set ORBITPORT_ACCOUNT_PLUGIN."
             .to_string(),
     )
+}
+
+#[cfg(not(feature = "kms_threshold"))]
+fn refuse_threshold(enabled: bool) -> Result<(), GatewayError> {
+    if !enabled {
+        return Ok(());
+    }
+    Err(GatewayError::BadRequest(
+        "ORBITPORT_THRESHOLD_ENABLED=true needs a gateway built with the kms_threshold feature"
+            .to_string(),
+    ))
 }
 
 #[cfg(feature = "kms_threshold")]
@@ -150,6 +161,8 @@ async fn main() -> Result<(), GatewayError> {
     if let Some(ref url) = args.patissuer_plugin {
         plugin_urls.push(url.to_string());
     }
+    #[cfg(not(feature = "kms_threshold"))]
+    refuse_threshold(args.threshold_enabled)?;
     #[cfg(feature = "kms_threshold")]
     let threshold_plugin =
         enabled_threshold_plugin(args.threshold_enabled, &args.threshold_plugin)?;
@@ -259,6 +272,15 @@ mod test {
         assert!(validate_pat_revocation_gating(false, false).is_ok());
         assert!(validate_pat_revocation_gating(false, true).is_ok());
         assert!(validate_pat_revocation_gating(true, true).is_ok());
+    }
+
+    #[cfg(not(feature = "kms_threshold"))]
+    #[test]
+    fn threshold_is_refused_without_the_feature() {
+        use super::refuse_threshold;
+
+        assert!(refuse_threshold(false).is_ok());
+        assert!(refuse_threshold(true).is_err());
     }
 
     #[cfg(feature = "kms_threshold")]

@@ -83,7 +83,7 @@ Plugin and gateway settings are prefixed `ORBITPORT_`. The gateway loads `.env` 
 | `ORBITPORT_METRICS_PORT` | `9100` | Prometheus metrics port |
 | `ORBITPORT_AUTH_PLUGIN` | required | gRPC URL of the auth plugin |
 | `ORBITPORT_KMS_PLUGIN` | required | gRPC URL of the KMS plugin |
-| `ORBITPORT_THRESHOLD_ENABLED` | `false` | Serves `kms_threshold.*` and waits for the threshold plugin at startup. Exists only when built with the `kms_threshold` feature (off by default; the dev stack turns it on) |
+| `ORBITPORT_THRESHOLD_ENABLED` | `false` | Serves `kms_threshold.*` and waits for the threshold plugin at startup. Needs a build with the `kms_threshold` feature (off by default; the dev stack turns it on); any other build refuses startup when this is `true` |
 | `ORBITPORT_THRESHOLD_PLUGIN` | empty | gRPC URL of the threshold plugin. Required when `ORBITPORT_THRESHOLD_ENABLED=true`, ignored otherwise |
 | `ORBITPORT_THRESHOLD_GROUPS` | empty | JSON object mapping a group name to `threshold` and `participants` (`node_id`, `party_index`, `openbao_url`, `mount`). Read only when `ORBITPORT_THRESHOLD_ENABLED=true`; empty means no groups, invalid JSON or topology refuses startup |
 | `ORBITPORT_ACCOUNT_PLUGIN` | unset | gRPC URL of the account plugin, required for customer requests. Hold resolves tenancy and credits; settle commits success and release refunds downstream failure. Unset fails customer calls closed with HTTP 503. |
