@@ -21,6 +21,11 @@ struct Args {
 
     #[clap(long, env = "ORBITPORT_KMS_PLUGIN")]
     kms_plugin: String,
+    /// Off by default: KMS-only deployments do not run the threshold plugin
+    #[cfg(feature = "kms_threshold")]
+    #[clap(long, env = "ORBITPORT_THRESHOLD_ENABLED", default_value = "false")]
+    threshold_enabled: bool,
+    /// Required when ORBITPORT_THRESHOLD_ENABLED=true
     #[cfg(feature = "kms_threshold")]
     #[clap(long, env = "ORBITPORT_THRESHOLD_PLUGIN", default_value = "")]
     threshold_plugin: String,
@@ -69,6 +74,18 @@ fn validate_pat_revocation_gating(
          path). Set ORBITPORT_ACCOUNT_PLUGIN."
             .to_string(),
     )
+}
+
+#[cfg(feature = "kms_threshold")]
+fn enabled_threshold_plugin(enabled: bool, url: &str) -> Result<Option<&str>, GatewayError> {
+    match (enabled, url.trim()) {
+        (false, _) => Ok(None),
+        (true, "") => Err(GatewayError::BadRequest(
+            "ORBITPORT_THRESHOLD_PLUGIN is required when ORBITPORT_THRESHOLD_ENABLED=true"
+                .to_string(),
+        )),
+        (true, url) => Ok(Some(url)),
+    }
 }
 
 /// returns true when `/healthz` on the local HTTP port answers 200
@@ -134,15 +151,11 @@ async fn main() -> Result<(), GatewayError> {
         plugin_urls.push(url.to_string());
     }
     #[cfg(feature = "kms_threshold")]
-    {
-        let threshold_plugin = args.threshold_plugin.trim();
-        if threshold_plugin.is_empty() {
-            return Err(GatewayError::BadRequest(
-                "ORBITPORT_THRESHOLD_PLUGIN is required when ORBITPORT_THRESHOLD_ENABLED=true"
-                    .to_string(),
-            ));
-        }
-        plugin_urls.push(threshold_plugin.to_string());
+    let threshold_plugin =
+        enabled_threshold_plugin(args.threshold_enabled, &args.threshold_plugin)?;
+    #[cfg(feature = "kms_threshold")]
+    if let Some(url) = threshold_plugin {
+        plugin_urls.push(url.to_string());
     }
 
     plugins::wait_for(
@@ -162,9 +175,12 @@ async fn main() -> Result<(), GatewayError> {
     });
 
     #[cfg(feature = "kms_threshold")]
-    let threshold_groups =
+    let threshold_groups = if threshold_plugin.is_some() {
         gateway::services::threshold::ThresholdGroupRegistry::from_json(&args.threshold_groups)
-            .map_err(|e| GatewayError::BadRequest(e.to_string()))?;
+            .map_err(|e| GatewayError::BadRequest(e.to_string()))?
+    } else {
+        gateway::services::threshold::ThresholdGroupRegistry::default()
+    };
 
     let plugin_catalog = Arc::new(gateway::plugins::PluginCatalog::new(
         &args.auth_plugin,
@@ -172,7 +188,7 @@ async fn main() -> Result<(), GatewayError> {
         args.account_plugin.as_deref(),
         args.patissuer_plugin.as_deref(),
         #[cfg(feature = "kms_threshold")]
-        args.threshold_plugin.trim(),
+        threshold_plugin,
         #[cfg(feature = "kms_threshold")]
         threshold_groups,
     ));
@@ -243,5 +259,22 @@ mod test {
         assert!(validate_pat_revocation_gating(false, false).is_ok());
         assert!(validate_pat_revocation_gating(false, true).is_ok());
         assert!(validate_pat_revocation_gating(true, true).is_ok());
+    }
+
+    #[cfg(feature = "kms_threshold")]
+    #[test]
+    fn threshold_plugin_is_needed_only_when_enabled() {
+        use super::enabled_threshold_plugin;
+
+        assert!(matches!(enabled_threshold_plugin(false, ""), Ok(None)));
+        assert!(matches!(
+            enabled_threshold_plugin(false, "http://threshold:50005"),
+            Ok(None)
+        ));
+        assert!(enabled_threshold_plugin(true, " ").is_err());
+        assert!(matches!(
+            enabled_threshold_plugin(true, " http://threshold:50005 "),
+            Ok(Some("http://threshold:50005"))
+        ));
     }
 }

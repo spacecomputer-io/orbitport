@@ -1,4 +1,6 @@
 use crate::plugins::PluginCatalog;
+#[cfg(feature = "kms_threshold")]
+use crate::plugins::PluginError;
 use serde::de::{self, DeserializeOwned};
 use serde::{Deserialize, Serialize};
 
@@ -478,7 +480,12 @@ async fn execute_threshold(
     let grpc_client = plugin_catalog
         .get_threshold_client()
         .await
-        .map_err(|_| tonic::Status::unavailable("Threshold plugin unavailable"))?;
+        .map_err(|e| match e {
+            PluginError::PluginNotFound(_) => {
+                tonic::Status::unavailable("Threshold feature disabled")
+            }
+            _ => tonic::Status::unavailable("Threshold plugin unavailable"),
+        })?;
     let mut svc = ThresholdService::new(grpc_client, plugin_catalog.threshold_groups());
     let results = svc.execute(client_id, req_id, call).await?;
     serialize_success_response(req_id, results)
@@ -1041,6 +1048,35 @@ mod test {
             ),
             "kms_keystore.Delete"
         );
+    }
+
+    #[cfg(feature = "kms_threshold")]
+    #[tokio::test]
+    async fn test_threshold_coordinate_dkg_disabled() {
+        let plugin_catalog = PluginCatalog::new(
+            "http://auth:50000",
+            "http://kms:50004",
+            None,
+            None,
+            None,
+            crate::services::threshold::ThresholdGroupRegistry::default(),
+        );
+
+        let err = execute_threshold(
+            9,
+            "client-1",
+            &plugin_catalog,
+            ThresholdRpcCall::CoordinateDkg(DkgRequest {
+                alias: "key-1".to_string(),
+                group_name: "team-a".to_string(),
+                session_id: "dkg-1".to_string(),
+            }),
+        )
+        .await
+        .expect_err("threshold feature should be disabled");
+
+        assert_eq!(err.code(), tonic::Code::Unavailable);
+        assert_eq!(err.message(), "Threshold feature disabled");
     }
 
     #[cfg(not(feature = "kms_threshold"))]

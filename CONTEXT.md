@@ -6,7 +6,7 @@ Deep-dive context for contributors and AI tooling. The user-facing entrypoint is
 
 The project is split across two languages. A **Rust gateway** terminates HTTP and JSON-RPC at the edge, authenticates each request through the auth plugin, applies per-token rate limiting, holds credits through the account plugin, and fans out to a set of **Go plugins** over gRPC. Plugins are separate processes that wrap an upstream (OpenBao, Auth0, the dashboard backend) or coordinate work across several (threshold DKG over a group of OpenBao nodes).
 
-The gateway is a [Warp](https://github.com/seanmonstar/warp) + [Tonic](https://github.com/hyperium/tonic) server. At startup it waits on the gRPC health check of the `auth` and `kms` plugins, plus `account` and `patissuer` when configured and `threshold` when built with the `kms_threshold` feature (on by default), retrying with exponential backoff capped at 60 s, so a half-started stack never serves requests. Once live it listens on HTTP `8080` (`POST /api/v1/rpc` and `/healthz`) and Prometheus metrics on `9100`. When a patissuer plugin is configured it also opens an internal listener on `8081` for `POST /internal/pat/issue`.
+The gateway is a [Warp](https://github.com/seanmonstar/warp) + [Tonic](https://github.com/hyperium/tonic) server. At startup it waits on the gRPC health check of the `auth` and `kms` plugins, plus `account` and `patissuer` when configured and `threshold` when `ORBITPORT_THRESHOLD_ENABLED=true`, retrying with exponential backoff capped at 60 s, so a half-started stack never serves requests. Once live it listens on HTTP `8080` (`POST /api/v1/rpc` and `/healthz`) and Prometheus metrics on `9100`. When a patissuer plugin is configured it also opens an internal listener on `8081` for `POST /internal/pat/issue`.
 
 Customer requests authenticate with Personal Access Tokens only. Auth0 tokens are accepted only as service-to-service tokens on the internal PAT issuance route. KMS tenancy is taken from the account plugin's `Hold` response, never from the token.
 
@@ -83,8 +83,9 @@ Plugin and gateway settings are prefixed `ORBITPORT_`. The gateway loads `.env` 
 | `ORBITPORT_METRICS_PORT` | `9100` | Prometheus metrics port |
 | `ORBITPORT_AUTH_PLUGIN` | required | gRPC URL of the auth plugin |
 | `ORBITPORT_KMS_PLUGIN` | required | gRPC URL of the KMS plugin |
-| `ORBITPORT_THRESHOLD_PLUGIN` | required | gRPC URL of the threshold plugin. Read only when built with the `kms_threshold` feature (on by default); empty refuses startup |
-| `ORBITPORT_THRESHOLD_GROUPS` | empty | JSON object mapping a group name to `threshold` and `participants` (`node_id`, `party_index`, `openbao_url`, `mount`). Read only with `kms_threshold`; empty means no groups, invalid JSON or topology refuses startup |
+| `ORBITPORT_THRESHOLD_ENABLED` | `false` | Serves `kms_threshold.*` and waits for the threshold plugin at startup. Exists only when built with the `kms_threshold` feature (on by default) |
+| `ORBITPORT_THRESHOLD_PLUGIN` | empty | gRPC URL of the threshold plugin. Required when `ORBITPORT_THRESHOLD_ENABLED=true`, ignored otherwise |
+| `ORBITPORT_THRESHOLD_GROUPS` | empty | JSON object mapping a group name to `threshold` and `participants` (`node_id`, `party_index`, `openbao_url`, `mount`). Read only when `ORBITPORT_THRESHOLD_ENABLED=true`; empty means no groups, invalid JSON or topology refuses startup |
 | `ORBITPORT_ACCOUNT_PLUGIN` | unset | gRPC URL of the account plugin, required for customer requests. Hold resolves tenancy and credits; settle commits success and release refunds downstream failure. Unset fails customer calls closed with HTTP 503. |
 | `ORBITPORT_PATISSUER_PLUGIN` | unset | gRPC URL of the patissuer plugin. When set, mounts `POST /internal/pat/issue` on the internal listener; startup is refused if it is set without `ORBITPORT_ACCOUNT_PLUGIN`. The key set is published by the jwks plugin |
 | `ORBITPORT_RATE_LIMIT` | `40` | Max requests per token per window |

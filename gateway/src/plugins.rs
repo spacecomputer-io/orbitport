@@ -132,16 +132,15 @@ impl PluginCatalog {
         kms_url: &str,
         account_url: Option<&str>,
         patissuer_url: Option<&str>,
-        #[cfg(feature = "kms_threshold")] threshold_url: &str,
+        #[cfg(feature = "kms_threshold")] threshold_url: Option<&str>,
         #[cfg(feature = "kms_threshold")] threshold_groups: ThresholdGroupRegistry,
     ) -> Self {
         let mut urls = HashMap::new();
         urls.insert("auth".to_string(), auth_url.to_string());
-
-        {
-            urls.insert("kms".to_string(), kms_url.to_string());
-            #[cfg(feature = "kms_threshold")]
-            urls.insert("threshold".to_string(), threshold_url.to_string());
+        urls.insert("kms".to_string(), kms_url.to_string());
+        #[cfg(feature = "kms_threshold")]
+        if let Some(url) = threshold_url {
+            urls.insert("threshold".to_string(), url.to_string());
         }
 
         if let Some(url) = account_url {
