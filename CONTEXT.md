@@ -1,16 +1,18 @@
-# Orbitport — Context
+# Orbitport: Context
 
 Deep-dive context for contributors and AI tooling. The user-facing entrypoint is [`README.md`](README.md); a flat repo map is [`llms.txt`](llms.txt). This document is the single source of truth for env-var reference and internal architecture detail.
 
 ## Architecture
 
-The project is split across two languages. A **Rust gateway** terminates HTTP and JSON-RPC at the edge, handles JWT authentication and per-token rate limiting, and fans out to a set of **Go plugins** over gRPC. Plugins are stateless sidecars that either wrap an upstream provider (e.g. Aptos Orbital, IPFS) or run a background service (e.g. the randomness beacon).
+The project is split across two languages. A **Rust gateway** terminates HTTP and JSON-RPC at the edge, authenticates each request through the auth plugin, applies per-token rate limiting, holds credits through the account plugin, and fans out to a set of **Go plugins** over gRPC. Plugins are separate processes that wrap an upstream (OpenBao, Auth0, the dashboard backend) or coordinate work across several (threshold DKG over a group of OpenBao nodes).
 
-The gateway is a [Warp](https://github.com/seanmonstar/warp) + [Tonic](https://github.com/hyperium/tonic) server. At startup it performs a gRPC health-check wait on the `auth` and `masterseed` plugins (60 s deadline) before it accepts traffic, so a half-started stack never serves requests. Once live it listens on two ports: HTTP on `8080` and Prometheus metrics on `9100`.
+The gateway is a [Warp](https://github.com/seanmonstar/warp) + [Tonic](https://github.com/hyperium/tonic) server. At startup it waits on the gRPC health check of the `auth` and `kms` plugins, plus `account` and `patissuer` when configured and `threshold` when built with the `kms_threshold` feature (on by default), retrying with exponential backoff capped at 60 s, so a half-started stack never serves requests. Once live it listens on HTTP `8080` (`POST /api/v1/rpc` and `/healthz`) and Prometheus metrics on `9100`. When a patissuer plugin is configured it also opens an internal listener on `8081` for `POST /internal/pat/issue`.
 
-All plugins share a single `op-plugin` binary that dispatches to the right implementation based on the `ORBITPORT_PLUGIN` env var — which is how one Docker image ends up running six different services in the compose stack. Plugin-to-plugin discovery is env-var driven (`ORBITPORT_APTOS_PLUGIN`, `ORBITPORT_IPFS_PLUGIN`, etc.), and every plugin exports its own Prometheus metrics on port `9000`.
+Customer requests authenticate with Personal Access Tokens only. Auth0 tokens are accepted only as service-to-service tokens on the internal PAT issuance route. KMS tenancy is taken from the account plugin's `Hold` response, never from the token.
 
-Protobuf definitions live at the top-level [`proto/`](proto/) directory, split into `proto/services/` (external contracts the gateway exposes to clients, e.g. `ctrng.proto`) and `proto/plugins/` (internal gRPC contracts between gateway and plugins). Rust bindings are generated at build time via `tonic-build`; Go bindings are checked in under `plugins/proto/plugins/`.
+All plugins share a single `op-plugin` binary that dispatches to the right implementation based on the `ORBITPORT_PLUGIN` env var, which is how one Docker image ends up running six different services in the dev compose stack. Plugin-to-plugin discovery is env-var driven (`ORBITPORT_AUTH_PATISSUER_PLUGIN`, `ORBITPORT_JWKS_PATISSUER_PLUGIN`), and every plugin exports its own Prometheus metrics on port `9000` and a gRPC health service. Both binaries accept a `healthcheck` argument that probes their own listener, which is what the compose healthchecks run.
+
+Protobuf definitions live at the top-level [`proto/`](proto/) directory, split into `proto/services/` (external contracts the gateway exposes to clients over JSON-RPC: `kms.proto`, `threshold.proto`) and `proto/plugins/` (internal gRPC contracts between gateway and plugins). Rust bindings are generated at build time via `tonic-prost-build` and `prost-build`; Go bindings are checked in under `plugins/proto/plugins/`.
 
 ## Repository layout
 
@@ -18,47 +20,59 @@ Protobuf definitions live at the top-level [`proto/`](proto/) directory, split i
 Cargo.toml / Cargo.lock      Rust workspace and shared dependency lockfile
 crates/kms-api/             Public KMS types, schemas, capabilities and pure validation
 crates/mcp-core/            Shared MCP tool registry, visibility and protocol dispatch
-mcp/                       Local stdio MCP executable, calls gateway JSON-RPC with PAT
+mcp/                        Local stdio MCP executable, calls gateway JSON-RPC with PAT
 gateway/                    Rust HTTP + JSON-RPC server (Warp + Tonic)
-  src/services/             External service layer (ctrng, jrpc)
+  src/bin/gateway.rs        Entrypoint, CLI/env arguments, plugin health wait
+  src/server.rs             Public and internal listeners, route wiring
+  src/auth.rs               Internal PAT issuance route
+  src/services/             JSON-RPC layer (jrpc, kms, threshold)
   src/plugins.rs            Plugin catalog / gRPC client wiring
-  src/filters.rs            Auth middleware + per-JWT rate limiter
+  src/filters.rs            Auth, per-token rate limiter, account hold/settle/release
   src/metrics.rs            Prometheus metrics
+  src/logging.rs            Tracing setup
+  tests/                    Route-level tests and e2e_* suites
 
 plugins/                    Go gRPC plugin services
   cmd/plugin/               Plugin dispatcher binary (selects via ORBITPORT_PLUGIN)
-  cmd/mocker/               Mock Aptos Orbital API for dev/e2e
   pkg/plugin/               Plugin implementations (see below)
-  pkg/core/health/          gRPC health-check dependency waiter
+  pkg/core/                 Shared plugin config, gRPC and metrics listeners
+  pkg/core/health/          gRPC health server and client
+  internal/openbao/         OpenBao HTTP client shared by kms and threshold
   proto/plugins/            Generated Go code for internal plugin protos
-  test/                     E2E tests (happy / offline profiles)
+  scripts/protoc.sh         Go protobuf generation script
 
 proto/                      Protobuf source of truth
-  services/                 External gateway services (ctrng.proto)
-  plugins/                  Internal plugin RPCs (ao, auth, ipfs, masterseed)
+  services/                 External gateway services (kms, threshold)
+  plugins/                  Internal plugin RPCs (account, auth, kms, patissuer, threshold)
+
+docker/openbao/             OpenBao bootstrap, plugin build scripts and proxy configs for compose
+examples/                   KMS demo scripts that call the gateway with a PAT
+docs/                       Design notes, roadmap and dev guide
+swagger.yaml                OpenAPI description of the public API
 
 docker-compose.yaml         KMS-only stack with the real auth (PAT) and account plugins
-dev.docker-compose.yaml     Dev stack (mocker + authnoop, no external credentials)
-beacons.yaml                Public beacon registry
+dev.docker-compose.yaml     Dev stack (authnoop + accountnoop, three OpenBao nodes, no external credentials)
+dev.threshold-groups.env    Threshold group topology loaded by the dev stack gateway
+local-account.compose.yaml  Overlay: real auth and account plugins against a host-run dashboard
+local-pat.compose.yaml      Overlay: real auth plugin with PAT verification enabled
 ```
 
 ## Plugins
 
 | Plugin | Role | Notes |
 | --- | --- | --- |
-| [`aptosorbital`](plugins/pkg/plugin/aptosorbital/README.md) | Fetches true random seeds from the Aptos Orbital satellite API | Wraps `api.aptosorbital.com` |
 | [`auth`](plugins/pkg/plugin/auth/README.md) | PAT-only customer validation; Auth0 for internal service tokens | Customer requests are rejected without PAT configuration |
-| [`authnoop`](plugins/pkg/plugin/authnoop/README.md) | Dev-only noop auth — accepts every token | Used in `dev.docker-compose.yaml` |
-| [`ipfs`](plugins/pkg/plugin/ipfs/README.md) | Kubo wrapper with LRU cache, size ceilings, and IPNS publishing | Backs the beacon |
-| [`masterseed`](plugins/pkg/plugin/masterseed/README.md) | Rolling pool of satellite seeds with offset-reserved derivation | Serves cTRNG to the gateway |
-| [`beacon`](plugins/pkg/plugin/beacon/README.md) | Background service that publishes the randomness beacon to IPFS/IPNS | No RPC; consumes the others |
+| [`authnoop`](plugins/pkg/plugin/authnoop/README.md) | Dev-only noop auth that accepts every token | Used in `dev.docker-compose.yaml` |
 | [`kms`](plugins/pkg/plugin/kms/README.md) | Multi-tenant Key Management Service (encrypt / decrypt / sign / rotate / key-store) backed by OpenBao | Wraps Transit, Ethereum, PQC, and KV-v2 key-store engines |
+| [`threshold`](plugins/pkg/plugin/threshold/) | Coordinates threshold DKG across a group of OpenBao nodes | Group members arrive per request from the gateway's `ORBITPORT_THRESHOLD_GROUPS` |
 | [`account`](plugins/pkg/plugin/account/README.md) | Per-request credit gating against the dashboard backend account service | Holds credits before serving compute; settles on success, releases on failure |
-| [`patissuer`](plugins/pkg/plugin/patissuer/README.md) | Mints Personal Access Tokens (ES256 JWS) and serves the JWKS verifiers cache | Key custody behind a signer seam: local P-256 key now, OpenBao Transit when provisioned |
+| [`accountnoop`](plugins/pkg/plugin/accountnoop/) | Dev-only noop account plugin that grants every hold and charges nothing | Pins KMS tenancy to one configured value; used in `dev.docker-compose.yaml` |
+| [`patissuer`](plugins/pkg/plugin/patissuer/README.md) | Mints Personal Access Tokens (ES256 JWS) and serves the key set over gRPC | Key custody behind a signer seam: local P-256 key or OpenBao Transit |
+| [`jwks`](plugins/pkg/plugin/jwks/README.md) | Publishes the issuer's public keys at `GET /.well-known/jwks.json` | Serves HTTP rather than gRPC; holds no key material |
 
 ## Configuration
 
-All env vars are prefixed `ORBITPORT_`. They can be supplied via `.env` at repo root (the gateway also reads `.gateway.env` if present). [`.example.env`](.example.env) tracks the credentials needed to run the production compose stack; the tables below list every knob the binaries actually read, so this file is the place to look when changing a default or adding a new variable.
+Plugin and gateway settings are prefixed `ORBITPORT_`. The gateway loads `.env` and then `.gateway.env` if present; a plugin loads `.env` from its working directory, or the file passed as `-e <path>`. [`.example.env`](.example.env) tracks the settings `docker-compose.yaml` needs; the tables below list every knob the binaries actually read, so this file is the place to look when changing a default or adding a new variable. In the Default column, `required` means startup fails without it and `unset` means optional with no default.
 
 ### Gateway
 
@@ -67,16 +81,19 @@ All env vars are prefixed `ORBITPORT_`. They can be supplied via `.env` at repo 
 | `ORBITPORT_HTTP_PORT` | `8080` | HTTP server port |
 | `ORBITPORT_INTERNAL_PORT` | `8081` | Internal PAT issuance listener; never publish through a public load balancer or Ingress |
 | `ORBITPORT_METRICS_PORT` | `9100` | Prometheus metrics port |
-| `ORBITPORT_AUTH_PLUGIN` | — | gRPC URL of the auth plugin (required) |
-| `ORBITPORT_MASTERSEED_PLUGIN` | — | gRPC URL of the masterseed plugin (required) |
-| `ORBITPORT_TRNG_PLUGIN` | — | gRPC URL of the cTRNG plugin (`aptosorbital`) |
-| `ORBITPORT_KMS_PLUGIN` | — | gRPC URL of the KMS plugin |
-| `ORBITPORT_ACCOUNT_PLUGIN` | — | gRPC URL of the account plugin, required for customer requests. Hold resolves tenancy and credits; settle commits success and release refunds downstream failure. Unset fails customer calls closed with HTTP 503. |
-| `ORBITPORT_PATISSUER_PLUGIN` | — | gRPC URL of the patissuer plugin. When set, mounts `POST /internal/pat/issue` on the internal listener. The key set is published by the jwks plugin |
+| `ORBITPORT_AUTH_PLUGIN` | required | gRPC URL of the auth plugin |
+| `ORBITPORT_KMS_PLUGIN` | required | gRPC URL of the KMS plugin |
+| `ORBITPORT_THRESHOLD_PLUGIN` | required | gRPC URL of the threshold plugin. Read only when built with the `kms_threshold` feature (on by default); empty refuses startup |
+| `ORBITPORT_THRESHOLD_GROUPS` | empty | JSON object mapping a group name to `threshold` and `participants` (`node_id`, `party_index`, `openbao_url`, `mount`). Read only with `kms_threshold`; empty means no groups, invalid JSON or topology refuses startup |
+| `ORBITPORT_ACCOUNT_PLUGIN` | unset | gRPC URL of the account plugin, required for customer requests. Hold resolves tenancy and credits; settle commits success and release refunds downstream failure. Unset fails customer calls closed with HTTP 503. |
+| `ORBITPORT_PATISSUER_PLUGIN` | unset | gRPC URL of the patissuer plugin. When set, mounts `POST /internal/pat/issue` on the internal listener; startup is refused if it is set without `ORBITPORT_ACCOUNT_PLUGIN`. The key set is published by the jwks plugin |
 | `ORBITPORT_RATE_LIMIT` | `40` | Max requests per token per window |
 | `ORBITPORT_RATE_LIMIT_WINDOW` | `10` | Rate-limit window in seconds (default ≈ 4 req/s per token) |
-| `ORBITPORT_BULK_MAX` | `10` | Max items per bulk TRNG request |
 | `ORBITPORT_RPC_BODY_MAX_BYTES` | `65536` | Max JSON-RPC request body size |
+| `RUST_LOG` | unset | Log filter directives (standard `tracing` env filter). The `RUST_LOG*` variables are read before `.env` loads, so set them in the process environment |
+| `RUST_LOG_FORMAT` | unset | `json` switches log output to JSON |
+| `RUST_LOG_FILE` | unset | Path of a daily-rolled log file; unset logs to stdout |
+| `RUST_LOG_SPAN_EVENTS` | unset | Comma-separated span events to log: `new`, `enter`, `exit`, `close`, `active`, `full` |
 
 ### Local MCP Executable
 
@@ -111,9 +128,10 @@ Applies to every `op-plugin` container regardless of which plugin it dispatches 
 
 | Env var | Default | Purpose |
 | --- | --- | --- |
-| `ORBITPORT_PLUGIN` | `aptosorbital` | Which plugin this binary runs |
-| `ORBITPORT_GRPC_PORT` | `50001` | gRPC listen port |
+| `ORBITPORT_PLUGIN` | `aptosorbital` | Which plugin this binary runs: `auth`, `authnoop`, `account`, `accountnoop`, `kms`, `threshold`, `patissuer` or `jwks`. Always set it; the built-in default registers no service and an unknown name panics |
+| `ORBITPORT_GRPC_PORT` | `50001` | gRPC listen port (plugin service and health check) |
 | `ORBITPORT_METRICS_PORT` | `9000` | Prometheus metrics port |
+| `GOLOG_LOG_LEVEL` | unset | Log level, read by the `go-log` library; the compose files set `debug` |
 
 ### Plugin: `auth`
 
@@ -122,7 +140,7 @@ Applies to every `op-plugin` container regardless of which plugin it dispatches 
 | `ORBITPORT_AUTH0_DOMAIN` | yes | Auth0 tenant domain for internal service-token validation |
 | `ORBITPORT_AUTH0_AUDIENCE` | yes | Expected `aud` for internal Auth0 service tokens; default audience for PATs |
 
-PAT issuer and JWKS-plugin configuration are required to accept customer
+`ORBITPORT_AUTH_PAT_ISS` and `ORBITPORT_AUTH_PATISSUER_PLUGIN` are both required to accept customer
 requests. Partial PAT configuration refuses startup; with all PAT settings
 unset, the plugin starts but rejects every customer token. There is no Auth0
 customer fallback. Auth0 tokens remain valid only for internal service routes:
@@ -131,13 +149,13 @@ customer fallback. Auth0 tokens remain valid only for internal service routes:
 | --- | --- | --- |
 | `ORBITPORT_AUTH_PAT_ISS` | for customer requests | Expected `iss` of self-issued PATs; tokens with any other issuer are rejected on the customer API |
 | `ORBITPORT_AUTH_PAT_AUDIENCE` | no | Expected `aud` for PATs (defaults to `ORBITPORT_AUTH0_AUDIENCE`) |
-| `ORBITPORT_AUTH_PATISSUER_PLUGIN` | for customer requests | gRPC address of the patissuer plugin — source of the JWKS (5-min cache, refetch on unknown kid) |
+| `ORBITPORT_AUTH_PATISSUER_PLUGIN` | for customer requests | gRPC address of the patissuer plugin, the source of the JWKS (5-min cache, refetch on unknown kid) |
 
 Optional service-token authorization for the internal PAT issuance listener:
 
 | Env var | Required | Purpose |
 | --- | --- | --- |
-| `ORBITPORT_AUTH_SERVICE_CLIENT_IDS` | yes when PAT issuance is enabled | Comma-separated allowlist of Auth0 M2M client IDs allowed to mint PATs. The token must target `ORBITPORT_AUTH0_AUDIENCE`, carry `gty=client-credentials`, include `pat:issue`, and have an expiry. Empty authorizes no clients. |
+| `ORBITPORT_AUTH_SERVICE_CLIENT_IDS` | no | Comma-separated allowlist of Auth0 M2M client IDs allowed to mint PATs. The token must target `ORBITPORT_AUTH0_AUDIENCE`, carry `gty=client-credentials`, include `pat:issue`, and have an expiry. Empty authorizes no clients. |
 
 `authnoop` takes no configuration.
 
@@ -145,12 +163,12 @@ Optional service-token authorization for the internal PAT issuance listener:
 
 | Env var | Default | Purpose |
 | --- | --- | --- |
-| `ORBITPORT_PATISSUER_ISS` | — | `iss` claim stamped into every PAT (required) |
-| `ORBITPORT_PATISSUER_AUD` | — | `aud` claim (required) |
+| `ORBITPORT_PATISSUER_ISS` | required | `iss` claim stamped into every PAT |
+| `ORBITPORT_PATISSUER_AUD` | required | `aud` claim |
 | `ORBITPORT_PATISSUER_SIGNER` | `local` | Key custody: `local` (in-process EC P-256) or `transit` (OpenBao Transit via the proxy) |
-| `ORBITPORT_PATISSUER_LOCAL_KEY_PEM` | — | PEM EC P-256 private key for the local signer. Empty = ephemeral key generated at startup (dev only: restarts invalidate all outstanding PATs) |
+| `ORBITPORT_PATISSUER_LOCAL_KEY_PEM` | unset | PEM EC P-256 private key for the local signer. Empty = ephemeral key generated at startup (dev only: restarts invalidate all outstanding PATs) |
 | `ORBITPORT_PATISSUER_MAX_TTL_DAYS` | `370` | Ceiling on requested `expires_at` (backstop; the dashboard enforces the product cap) |
-| `ORBITPORT_PATISSUER_OPENBAO_PROXY_URL` | — | HTTP base URL of the OpenBao proxy (required for `transit`). The proxy owns auth — the plugin never holds OpenBao credentials, same contract as the KMS plugin |
+| `ORBITPORT_PATISSUER_OPENBAO_PROXY_URL` | unset | HTTP base URL of the OpenBao proxy (required for `transit`). The proxy owns auth: the plugin never holds OpenBao credentials, same contract as the KMS plugin |
 | `ORBITPORT_PATISSUER_TRANSIT_MOUNT` | `transit` | Transit secrets engine mount path |
 | `ORBITPORT_PATISSUER_TRANSIT_KEY` | `pat-signing` | Signing key name; `kid` = the Transit key version, rotation is a key-rotate away |
 | `ORBITPORT_PATISSUER_TIMEOUT_SECS` | `10` | HTTP timeout per OpenBao request |
@@ -163,124 +181,113 @@ rather than gRPC and holds no key material. See
 
 | Env var | Default | Purpose |
 | --- | --- | --- |
-| `ORBITPORT_JWKS_PATISSUER_PLUGIN` | — | gRPC address of the patissuer plugin (required; startup fails without it) |
+| `ORBITPORT_JWKS_PATISSUER_PLUGIN` | required | gRPC address of the patissuer plugin |
 | `ORBITPORT_JWKS_HTTP_PORT` | `8080` | Public listener serving the key set |
 | `ORBITPORT_JWKS_CACHE_TTL_SECS` | `60` | Bounds how often an anonymous request reaches the issuer |
 | `ORBITPORT_JWKS_TIMEOUT_SECS` | `5` | Bounds a single `GetJwks` call |
-
-### Plugin: `aptosorbital`
-
-| Env var | Default | Purpose |
-| --- | --- | --- |
-| `ORBITPORT_APTOS_ORBITAL_CLIENT_ID` | — | OAuth client ID (required) |
-| `ORBITPORT_APTOS_ORBITAL_CLIENT_SECRET` | — | OAuth client secret (required) |
-| `ORBITPORT_APTOS_ORBITAL_API_URL` | `https://api.aptosorbital.com` | Aptos Orbital API base URL |
-| `ORBITPORT_APTOS_ORBITAL_AUTH_URL` | `https://auth.aptosorbital.com/oauth2/token` | OAuth token endpoint |
-| `ORBITPORT_APTOS_ORBITAL_RATE_LIMIT` | `0.1` | Outbound rate limit (req/s) |
-
-### Plugin: `masterseed`
-
-| Env var | Default | Purpose |
-| --- | --- | --- |
-| `ORBITPORT_APTOS_PLUGIN` | — | gRPC address of the `aptosorbital` plugin (required) |
-| `ORBITPORT_DEFAULT_MASTER_SEEDS` | — | Comma-separated hex seeds for bootstrap |
-| `ORBITPORT_MASTERSEED_TRNG_SIZE` | `32` | Derived output size in bytes |
-| `ORBITPORT_MASTERSEED_MAX_SEEDS` | `100` | Max master seeds kept in the pool |
-| `ORBITPORT_MASTERSEED_PERIOD` | `3600` | Refresh interval in seconds |
-| `ORBITPORT_MASTER_SEED_MAX_COUNT_PER_REQUEST` | `1000` | Max derived seeds per `GetSeeds` call |
-
-### Plugin: `ipfs`
-
-| Env var | Default | Purpose |
-| --- | --- | --- |
-| `ORBITPORT_IPFS_ADDRESS` | `http://localhost:5001` | Kubo HTTP API endpoint |
-| `ORBITPORT_PLUGIN_CACHE_SIZE` | `100` | LRU cache entry count |
-| `ORBITPORT_IPNS_LEASE_DURATION` | `24h` | IPNS record lifetime |
-| `ORBITPORT_PLUGIN_MAX_ADD_BYTES` | `1048576` | Max bytes accepted by `Add` |
-| `ORBITPORT_PLUGIN_MAX_GET_BYTES` | `1048576` | Max bytes returned by `Get` |
-
-### Plugin: `beacon`
-
-| Env var | Default | Purpose |
-| --- | --- | --- |
-| `ORBITPORT_IPFS_PLUGIN` | `plugin-ipfs:50002` | gRPC address of the IPFS plugin |
-| `ORBITPORT_CTRNG_PLUGIN` | `plugin-aptos-orbital:50001` | gRPC address of the cTRNG plugin |
-| `ORBITPORT_MASTERSEED_PLUGIN` | `plugin-masterseed:50003` | gRPC address of the masterseed plugin |
-| `ORBITPORT_BEACON_REGISTRY` | `orbitport-registry` | IPNS key alias used for publishing |
-| `ORBITPORT_DEFAULT_BEACON_NAME` | `randomness-beacon1.0` | Default beacon identifier |
-| `ORBITPORT_BEACON_MSG` | (preset) | Embedded message included in each beacon round |
-| `ORBITPORT_BEACON_UPDATE_INTERVAL` | `60` | Scheduler tick in seconds |
-| `ORBITPORT_IPFS_ADDRESS` | `http://ipfs-node:5001` | Kubo HTTP API (for direct IPNS key operations) |
-| `ORBITPORT_REGISTRY_RETRIEVAL_TIMEOUT` | `90` | Seconds to wait when loading the registry |
 
 ### Plugin: `kms`
 
 | Env var | Default | Purpose |
 | --- | --- | --- |
-| `ORBITPORT_KMS_OPENBAO_PROXY_URL` | — | HTTP base URL of the OpenBao proxy (required) |
+| `ORBITPORT_KMS_OPENBAO_PROXY_URL` | required | HTTP base URL of the OpenBao proxy |
 | `ORBITPORT_KMS_TRANSIT_MOUNT` | `transit` | Mount path of OpenBao's Transit Secrets Engine |
 | `ORBITPORT_KMS_ETHEREUM_MOUNT` | `ethereum` | Mount path of the Ethereum Secrets Engine |
 | `ORBITPORT_KMS_PQC_MOUNT` | `pqc` | Mount path of the PQC Secrets Engine |
 | `ORBITPORT_KMS_KV_MOUNT` | `secret` | KV v2 mount used to persist key metadata |
 | `ORBITPORT_KMS_KEY_STORE_MOUNT` | `key-store` | KV v2 mount used by KMS key-store put/get/delete storage |
-| `ORBITPORT_KMS_KEY_STORE_CEDAR_POLICY_PATH` | — | Cedar policy document loaded for key-store authorization; compose mounts the default owner policy at `/etc/orbitport/kms/key_store_default.cedar`; Kubernetes deployments should provide it through a ConfigMap |
+| `ORBITPORT_KMS_KEY_STORE_CEDAR_POLICY_PATH` | unset | Cedar policy document loaded for key-store authorization; compose mounts the default owner policy at `/etc/orbitport/kms/key_store_default.cedar`; Kubernetes deployments should provide it through a ConfigMap. Unset loads no policy, and Cedar denies by default, so every key-store request is refused |
 | `ORBITPORT_KMS_TIMEOUT_SECS` | `10` | HTTP timeout per OpenBao request |
+
+### Plugin: `threshold`
+
+| Env var | Default | Purpose |
+| --- | --- | --- |
+| `ORBITPORT_THRESHOLD_SESSION_SECRET` | required | HMAC key from which the DKG coordinator derives per-session bootstrap seeds |
+| `ORBITPORT_THRESHOLD_TIMEOUT_SECS` | `30` | Deadline for one `CoordinateDkg` call and HTTP timeout per OpenBao request. The gateway applies its own 10 s request timeout regardless |
+| `ORBITPORT_THRESHOLD_RETRY_ATTEMPTS` | `3` | Attempts per OpenBao call to a group member; only retryable errors are retried |
+| `ORBITPORT_THRESHOLD_RETRY_BACKOFF_MILLIS` | `100` | Base backoff between attempts in milliseconds, multiplied by the attempt number |
+
+The plugin holds no group configuration: each request carries the members' OpenBao URLs and mounts, resolved by the gateway from `ORBITPORT_THRESHOLD_GROUPS`.
 
 ### Plugin: `account`
 
 | Env var | Default | Purpose |
 | --- | --- | --- |
-| `ORBITPORT_ACCOUNT_DASHBOARD_URL` | — | HTTPS base URL of the dashboard backend (required). Plugin calls `/service/credits/hold`, `/service/credits/hold/:id/settle`, and `/service/credits/hold/:id/release`. |
-| `ORBITPORT_ACCOUNT_AUTH0_DOMAIN` | — | Auth0 tenant domain used for the M2M client credentials grant (required). |
-| `ORBITPORT_ACCOUNT_AUTH0_AUDIENCE` | — | Audience requested when minting the M2M token. Same audience the dashboard's `ServiceAuthGuard` accepts (required). |
-| `ORBITPORT_ACCOUNT_AUTH0_CLIENT_ID` | — | M2M application client_id (required). Must be present in the dashboard's `ALLOWED_SERVICE_CLIENT_IDS`. |
-| `ORBITPORT_ACCOUNT_AUTH0_CLIENT_SECRET` | — | M2M application client_secret (required). |
+| `ORBITPORT_ACCOUNT_DASHBOARD_URL` | required | HTTPS base URL of the dashboard backend. Plugin calls `/service/credits/hold`, `/service/credits/hold/:id/settle`, and `/service/credits/hold/:id/release`. |
+| `ORBITPORT_ACCOUNT_AUTH0_DOMAIN` | required | Auth0 tenant domain used for the M2M client credentials grant. |
+| `ORBITPORT_ACCOUNT_AUTH0_AUDIENCE` | required | Audience requested when minting the M2M token. Same audience the dashboard's `ServiceAuthGuard` accepts. |
+| `ORBITPORT_ACCOUNT_AUTH0_CLIENT_ID` | required | M2M application client_id. Must be present in the dashboard's `ALLOWED_SERVICE_CLIENT_IDS`. |
+| `ORBITPORT_ACCOUNT_AUTH0_CLIENT_SECRET` | required | M2M application client_secret. |
 | `ORBITPORT_ACCOUNT_CREDITS_PER_UNIT` | `1` | Credits charged per compute unit. Gateway always sends `units=1` in MVP; future operations may vary. |
-| `ORBITPORT_ACCOUNT_HTTP_TIMEOUT_SECS` | `5` | HTTP timeout per dashboard request. Settle and release use a hard 2 s timeout regardless. |
-| `ORBITPORT_ACCOUNT_ALLOW_INSECURE` | `false` | When `true`, accepts a non-`https://` `ORBITPORT_ACCOUNT_DASHBOARD_URL`. Local dev only — the M2M bearer leaks in plaintext. Plugin refuses to start otherwise. |
+| `ORBITPORT_ACCOUNT_HTTP_TIMEOUT_SECS` | `5` | HTTP timeout per dashboard request. The gateway bounds settle and release at a hard 2 s regardless. |
+| `ORBITPORT_ACCOUNT_ALLOW_INSECURE` | unset | When `true`, accepts a non-`https://` `ORBITPORT_ACCOUNT_DASHBOARD_URL`. Local dev only: the M2M bearer leaks in plaintext. Plugin refuses to start otherwise. |
 
 The plugin is fail-closed: missing required env refuses startup; non-https dashboard URL refuses startup unless `ORBITPORT_ACCOUNT_ALLOW_INSECURE=true`; dashboard 5xx → gateway 503; insufficient credits → gateway 402.
 
-Credit lifecycle: the gateway `Hold`s (deduct + gate) before serving, then reports the terminal outcome — `Settle` on success (commits the hold), `Release` on failure (refunds). Both settle and release are best-effort with a hard 2 s timeout; a dropped call leaves the hold unresolved, and the dashboard sweeper refunds unresolved orphans after its TTL. This errs toward revenue loss, never overcharge.
+Credit lifecycle: the gateway `Hold`s (deduct + gate) before serving, then reports the terminal outcome: `Settle` on success (commits the hold), `Release` on failure (refunds). Both settle and release are best-effort with a hard 2 s timeout; a dropped call leaves the hold unresolved, and the dashboard sweeper refunds unresolved orphans after its TTL. This errs toward revenue loss, never overcharge.
 
-JSON-RPC requests are parsed and validated before the hold, so a malformed or invalid request never takes one. The hold's `operation` is the dashboard's ledger label and price key: the RPC method, with `kms.CreateKey:<KeySpec>` and `kms.Sign:<SigningAlgorithm>` adding their validated variant; the `/api/v1/services/*` routes use `ctrng.Get`. Full table in the [account plugin README](plugins/pkg/plugin/account/README.md#operation-tags).
+JSON-RPC requests are parsed and validated before the hold, so a malformed or invalid request never takes one. The hold's `operation` is the dashboard's ledger label and price key: the RPC method, with `kms.CreateKey:<KeySpec>` and `kms.Sign:<SigningAlgorithm>` adding their validated variant. Full table in the [account plugin README](plugins/pkg/plugin/account/README.md#operation-tags).
+
+### Plugin: `accountnoop`
+
+| Env var | Default | Purpose |
+| --- | --- | --- |
+| `ORBITPORT_ACCOUNTNOOP_KMS_TENANT` | `noop-tenant` | KMS tenant returned in every `Hold` response |
+
+Development only: every hold is granted, nothing is charged and no PAT can be revoked.
+
+### Compose stacks
+
+Read by compose interpolation, not by the binaries:
+
+| Env var | Default | Purpose |
+| --- | --- | --- |
+| `ORBITPORT_OPENBAO_ETH_PLUGIN_DIR` | `../openbao-eth-plugin` | Checkout of the OpenBao Ethereum plugin, built into the OpenBao container |
+| `ORBITPORT_OPENBAO_PQC_PLUGIN_DIR` | `../openbao-pqc-plugin` | Checkout of the OpenBao PQC plugin |
+| `ORBITPORT_OPENBAO_PQC_BACKEND` | `openssl` | PQC backend the OpenBao PQC plugin is built with |
+| `ORBITPORT_OPENBAO_THRESHOLD_PLUGIN_DIR` | `../openbao-threshold-plugin` | Checkout of the OpenBao threshold plugin (`dev.docker-compose.yaml` only) |
 
 ## Protobuf workflow
 
 Proto sources live at top-level [`proto/`](proto/). After editing:
 
-1. `make protoc` regenerates Go bindings into `plugins/proto/plugins/`.
-2. Rust bindings are produced at build time by `gateway/build.rs` reading directly from `proto/`, so no manual step.
-3. CI runs `make protoc-dry-run` to ensure the checked-in Go code is in sync.
+1. `make protoc` regenerates Go bindings into `plugins/proto/plugins/`. It runs `plugins/scripts/protoc.sh` with `protoc-gen-go` and `protoc-gen-go-grpc`, needs `protoc` on `PATH`, and covers `proto/plugins/` only.
+2. Rust bindings are produced at build time, so no manual step, but `protoc` must be installed. `gateway/build.rs` uses `tonic-prost-build` for everything under `proto/plugins/` and `proto/services/` except `proto/services/kms.proto`, which `crates/kms-api/build.rs` compiles with `prost-build` into the public KMS types.
+3. CI runs `make protoc-dry-run` in `plugins/` to ensure the checked-in Go code is in sync.
 
 ## Testing
 
 | Suite | Command | Notes |
 | --- | --- | --- |
-| Rust + Go unit tests | `make test` | |
+| Rust + Go unit tests | `make test` | `go test` over every package in `plugins/`, gateway tests minus `test_e2e*`, then the `kms-api`, `mcp-core` and `mcp` crates |
+| Shared KMS types and local MCP | `make mcp-test` | The three non-gateway crates only |
+| Go race detector | `make race` in `plugins/` | |
 | Lint (clippy + golangci-lint) | `make lint` | |
-| Format check | `make fmt` | |
-| Gateway happy-path e2e | `make e2e` | Stands up dev compose, hits real endpoints |
-| Gateway offline e2e | `make E2E_PROFILE=offline e2e` | Aptos Orbital unreachable; exercises masterseed/beacon fallback |
-| All gateway e2e suites | `make e2e-all` | |
-| Go beacon e2e | `make go-e2e` / `make go-e2e-offline` | |
+| Format | `make fmt` | Rewrites files (`go fmt`, `cargo fmt --all`); CI checks with `cargo fmt --all -- --check` |
+| Gateway e2e with setup | `make e2e` | `cargo test --test e2e_* --features localtest` |
+| Gateway e2e against a running stack | `make e2e-lazy` | Same suites without `localtest`; start the stack with `make devenv` or `make devenv-up` first |
 
-E2E profiles: `happy` (all upstreams available) and `offline` (Aptos Orbital unreachable, exercising the masterseed and beacon fallback paths).
+With the `localtest` feature, each e2e suite calls `pre_test` in `gateway/tests/common.rs`: if `docker ps` shows no container named `gateway`, it runs `docker-compose -f dev.docker-compose.yaml --env-file .dev.env up -d --build --force-recreate` from the repo root (`OPTEST_DOTENV` overrides the env file). `post_test` runs `docker-compose -f dev.docker-compose.yaml down` only when that test started the stack. `gateway/tests/e2e_pat.rs` never calls either, so it needs the stack already running under both targets. `gateway/tests/e2e_threshold_dkg.rs` is compiled only with the `kms_threshold` feature.
+
+The e2e suites read `OPTEST_URL` (default `http://localhost:8080`) and `OPTEST_TOKEN`; `e2e_pat` also reads `OPTEST_INTERNAL_URL`, `OPTEST_JWKS_URL` and `OPTEST_SERVICE_TOKEN`. The live Transit signing test in `plugins/pkg/plugin/patissuer/transit_test.go` is skipped unless `ORBITPORT_PATISSUER_LIVE_TEST=1` and the dev stack is up.
 
 ## Docker
 
-- `op-gateway:<tag>` — Rust gateway.
-- `op-plugin:<tag>` — multi-purpose Go plugin binary (dispatched by `ORBITPORT_PLUGIN`).
-- `op-mocker:<tag>` — Aptos Orbital API mock used by `dev.docker-compose.yaml`.
+- `op-gateway:<tag>`: Rust gateway, built from `gateway/Dockerfile` with the repo root as context.
+- `op-plugin:<tag>`: multi-purpose Go plugin binary (dispatched by `ORBITPORT_PLUGIN`), built from `plugins/Dockerfile`.
 
-All images run as unprivileged users. Build locally with `make docker-build`. Images are published to `ghcr.io/spacecomputer-io/orbitport/` on semver tags via `.github/workflows/build_push.yml`.
+Runtime base images come from `dhi.io` and are distroless: no shell and no package manager. Building needs `docker login dhi.io`; container healthchecks run the binary's own `healthcheck` argument. All images run as an unprivileged user (`65532`). Build locally with `make docker-build`. Images are published to `ghcr.io/spacecomputer-io/orbitport/` on semver tags via `.github/workflows/build_push.yml`. `gateway/hardened.Dockerfile` and `plugins/hardened.Dockerfile` are the digest-pinned variants built by `.github/workflows/build_push_dhi.yml`.
 
 ## CI/CD
 
 Workflows live in `.github/workflows/`:
 
-- `plugins.yml` — Go build, test, race, lint, protoc check.
-- `gateway.yml` — Rust fmt, clippy, build, test, protoc check.
-- `e2e.yml` — happy + offline e2e.
-- `build_push.yml` — Docker build & push on version tags.
-- `go-vuln-scan.yml` / `rust-vuln-scan.yml` — vulnerability scanning.
+- `plugins.yml`: Go build, test, race, lint, protoc check.
+- `gateway.yml`: Rust fmt, clippy, workspace build, gateway and MCP crate tests.
+- `e2e.yml`: builds the images, starts the dev stack with `.dev.env.ci`, runs `make e2e-lazy`.
+- `build_push.yml`: Docker build & push on version tags.
+- `build_push_dhi.yml`: manually dispatched build, scan, sign and push of the hardened images.
+- `mcp-release.yml`: builds and releases the `kms-mcp` executable on `mcp-v*` tags.
+- `go-vuln-scan.yml` / `rust-vuln-scan.yml`: vulnerability scanning.
+- `branch_name.yml`: branch naming convention check.

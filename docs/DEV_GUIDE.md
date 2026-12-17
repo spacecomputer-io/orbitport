@@ -4,8 +4,9 @@
 
 - [Make](https://www.gnu.org/software/make/)
 - [Docker](https://docs.docker.com/get-docker/)
-- [Golang](https://go.dev/doc/install) (1.24+)
+- [Golang](https://go.dev/doc/install) (1.26+)
 - [Rust](https://www.rust-lang.org/tools/install) (1.85+)
+- Access to the `dhi.io` registry: the gateway and plugin images are built on `dhi.io` base images, so run `docker login dhi.io` before building
 
 ### Build Docker Images
 
@@ -40,7 +41,7 @@ Tear down with:
 make devenv-down
 ```
 
-This will start the gateway and all plugins in docker containers, as well as mocked services.
+This will start the gateway and its plugins in docker containers (auth and account run as their noop variants), as well as the local OpenBao stack described below.
 
 #### Local OpenBao for KMS
 
@@ -53,22 +54,24 @@ This will start the gateway and all plugins in docker containers, as well as moc
   - `orbitport-kv` (KV v2)
   - `key-store` (KV v2 for KMS key-store put/get/delete)
   - `ethereum-secrets-plugin` at `ethereum`
+  - `openbao-pqc-plugin` at `pqc`
+  - `openbao-threshold-plugin` at `threshold`
 
-The dev stack expects a plugin repo to exist at `../openbao-eth-plugin` by default. If your checkout lives elsewhere, set:
+The dev stack expects three plugin repos to exist at `../openbao-eth-plugin`, `../openbao-pqc-plugin` and `../openbao-threshold-plugin` by default. If a checkout lives elsewhere, set:
 
 ```bash
 ORBITPORT_OPENBAO_ETH_PLUGIN_DIR=/absolute/path/to/openbao-eth-plugin
+ORBITPORT_OPENBAO_PQC_PLUGIN_DIR=/absolute/path/to/openbao-pqc-plugin
+ORBITPORT_OPENBAO_THRESHOLD_PLUGIN_DIR=/absolute/path/to/openbao-threshold-plugin
 ```
 
-The raw OpenBao dev server uses the root token `root`. The proxy injects that token for Orbitport's KMS plugin, so the gateway still talks only to `openbao-proxy`.
+The raw OpenBao dev server uses the root token `root`. The proxy injects that token for Orbitport's KMS plugin, so the plugin still talks only to `openbao-proxy`.
 
 #### Running E2E Tests on Dev Mode
 
 Run e2e tests on that environment:
 ```bash
 make e2e-lazy
-make E2E_PROFILE=load e2e-lazy
-make E2E_PROFILE=offline e2e-lazy
 ```
 
 

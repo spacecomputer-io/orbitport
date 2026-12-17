@@ -79,8 +79,7 @@ ledger description and per-operation price lookup:
 
 | RPC method | Hold tag |
 | --- | --- |
-| `ctrng.Get` and `/api/v1/services/*` | `ctrng.Get` |
-| `kms.GetCapabilities` | `kms.GetCapabilities` |
+| `kms.GetCapabilities`, `kms.GetKeyMetadata`, `kms.GetPublicKey` | Method name unchanged |
 | `kms.CreateKey` | `kms.CreateKey:<KeySpec>` |
 | `kms.Sign` | `kms.Sign:<SigningAlgorithm>` |
 | `kms.Encrypt`, `kms.Decrypt`, `kms.GenerateDataKey`, `kms.RotateKey`, `kms.Encapsulate`, `kms.Decapsulate` | Method name unchanged |
