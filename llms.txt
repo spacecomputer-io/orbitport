@@ -11,7 +11,7 @@
 ## Code layout
 
 - [gateway/](gateway/): Rust HTTP + JSON-RPC server (Warp + Tonic).
-  - [gateway/src/services/](gateway/src/services/): External service layer: JSON-RPC dispatch (`jrpc`), `kms`, and `threshold` (behind the default-on `kms_threshold` feature).
+  - [gateway/src/services/](gateway/src/services/): External service layer: JSON-RPC dispatch (`jrpc`), `kms`, and `threshold` (behind the `kms_threshold` feature, off by default).
   - [gateway/src/plugins.rs](gateway/src/plugins.rs): Plugin catalog and gRPC client wiring.
   - [gateway/src/filters.rs](gateway/src/filters.rs): Auth middleware and per-JWT rate limiter.
   - [gateway/src/metrics.rs](gateway/src/metrics.rs): Prometheus metrics.

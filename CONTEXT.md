@@ -83,7 +83,7 @@ Plugin and gateway settings are prefixed `ORBITPORT_`. The gateway loads `.env` 
 | `ORBITPORT_METRICS_PORT` | `9100` | Prometheus metrics port |
 | `ORBITPORT_AUTH_PLUGIN` | required | gRPC URL of the auth plugin |
 | `ORBITPORT_KMS_PLUGIN` | required | gRPC URL of the KMS plugin |
-| `ORBITPORT_THRESHOLD_ENABLED` | `false` | Serves `kms_threshold.*` and waits for the threshold plugin at startup. Exists only when built with the `kms_threshold` feature (on by default) |
+| `ORBITPORT_THRESHOLD_ENABLED` | `false` | Serves `kms_threshold.*` and waits for the threshold plugin at startup. Exists only when built with the `kms_threshold` feature (off by default; the dev stack turns it on) |
 | `ORBITPORT_THRESHOLD_PLUGIN` | empty | gRPC URL of the threshold plugin. Required when `ORBITPORT_THRESHOLD_ENABLED=true`, ignored otherwise |
 | `ORBITPORT_THRESHOLD_GROUPS` | empty | JSON object mapping a group name to `threshold` and `participants` (`node_id`, `party_index`, `openbao_url`, `mount`). Read only when `ORBITPORT_THRESHOLD_ENABLED=true`; empty means no groups, invalid JSON or topology refuses startup |
 | `ORBITPORT_ACCOUNT_PLUGIN` | unset | gRPC URL of the account plugin, required for customer requests. Hold resolves tenancy and credits; settle commits success and release refunds downstream failure. Unset fails customer calls closed with HTTP 503. |
@@ -270,7 +270,7 @@ Proto sources live at top-level [`proto/`](proto/). After editing:
 | Go race detector | `make race` in `plugins/` | |
 | Lint (clippy + golangci-lint) | `make lint` | |
 | Format | `make fmt` | Rewrites files (`go fmt`, `cargo fmt --all`); CI checks with `cargo fmt --all -- --check` |
-| Gateway e2e with setup | `make e2e` | `cargo test --test e2e_* --features localtest` |
+| Gateway e2e with setup | `make e2e` | `cargo test --test e2e_* --features localtest,kms_threshold` |
 | Gateway e2e against a running stack | `make e2e-lazy` | Same suites without `localtest`; start the stack with `make devenv` or `make devenv-up` first |
 
 With the `localtest` feature, each e2e suite calls `pre_test` in `gateway/tests/common.rs`: if `docker ps` shows no container named `gateway`, it runs `docker-compose -f dev.docker-compose.yaml --env-file .dev.env up -d --build --force-recreate` from the repo root (`OPTEST_DOTENV` overrides the env file). `post_test` runs `docker-compose -f dev.docker-compose.yaml down` only when that test started the stack. `gateway/tests/e2e_pat.rs` never calls either, so it needs the stack already running under both targets. `gateway/tests/e2e_threshold_dkg.rs` is compiled only with the `kms_threshold` feature.

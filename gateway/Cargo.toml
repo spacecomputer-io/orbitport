@@ -42,4 +42,4 @@ warp = { version = "0.4.2", features = ["server", "test"] }
 localtest = []
 kms_threshold = []
 
-default = ["kms_threshold"]
+default = []

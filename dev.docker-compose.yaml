@@ -407,6 +407,8 @@ services:
     build:
       context: .
       dockerfile: gateway/Dockerfile
+      args:
+        RUST_FEATURES: kms_threshold
     logging:
       driver: "json-file"
       options:

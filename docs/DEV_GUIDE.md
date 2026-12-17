@@ -151,7 +151,7 @@ Automated checks from the repository root:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 make mcp-test
 cd gateway && make test
 ```

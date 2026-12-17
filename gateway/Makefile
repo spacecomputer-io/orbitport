@@ -8,6 +8,7 @@ RUST_FEATURES?=default
 
 test:
 	@cargo test -- --skip test_e2e
+	@cargo test --features kms_threshold -- --skip test_e2e
 
 fmt:
 	@cargo fmt

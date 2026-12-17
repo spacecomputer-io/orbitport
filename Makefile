@@ -1,7 +1,7 @@
 ENV_FILE?=".dev.env"
 CONTAINER_TOOL?=docker ## CONTAINER_TOOL=nerdctl
 DOCKER_TAG?=latest ## DOCKER_TAG=v*.*.*
-RUST_FEATURES?="default"
+RUST_FEATURES?=kms_threshold
 
 protoc:
 	@cd plugins && make protoc
@@ -19,7 +19,7 @@ mcp-test:
 
 lint:
 	@cd plugins && make lint
-	@cargo clippy --workspace --all-targets --locked -- -D warnings
+	@cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
 fmt:
 	@cd plugins && make fmt
@@ -30,10 +30,10 @@ build: protoc
 	@cd gateway && make RUST_FEATURES=${RUST_FEATURES} build
 
 e2e:
-	@cd gateway && RUST_LOG=info cargo test --test e2e_* --features localtest
+	@cd gateway && RUST_LOG=info cargo test --test e2e_* --features localtest,kms_threshold
 
 e2e-lazy:
-	@cd gateway && RUST_LOG=info cargo test --test e2e_*
+	@cd gateway && RUST_LOG=info cargo test --test e2e_* --features kms_threshold
 
 devenv:
 	@docker-compose --env-file=${ENV_FILE} -f dev.docker-compose.yaml up -d
