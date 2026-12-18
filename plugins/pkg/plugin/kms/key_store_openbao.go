@@ -17,7 +17,7 @@ type keyStoreRecord struct {
 }
 
 func (c *openBaoClient) putKeyStoreSecret(ctx context.Context, clientID, name string, secret json.RawMessage, updatedAt time.Time) (uint32, error) {
-	var resp struct {
+		var resp struct {
 		Data struct {
 			Version uint32 `json:"version"`
 		} `json:"data"`
@@ -55,7 +55,7 @@ func (c *openBaoClient) getKeyStoreSecret(ctx context.Context, clientID, name st
 }
 
 func (c *openBaoClient) ensureKeyStoreSecretExists(ctx context.Context, clientID, name string) error {
-	target, err := c.keyStoreMetadataPath(clientID, name)
+		target, err := c.keyStoreMetadataPath(clientID, name)
 	if err != nil {
 		return err
 	}

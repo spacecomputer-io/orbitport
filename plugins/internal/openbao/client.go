@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 )
 
 type StatusError struct {
@@ -95,6 +97,16 @@ func (c *Client) List(ctx context.Context, target string, into any) error {
 }
 
 func (c *Client) do(req *http.Request, into any) error {
+	start := time.Now()
+	//declare status label as default value of transport error, then update it if we get a response
+	statusLabel := "transport_error"
+	pathLabel := metricPath(req.URL.Path)
+	defer func() {
+		end := time.Now()
+		total := end.Sub(start)
+
+		openbaoDurationSeconds.WithLabelValues(pathLabel, statusLabel).Observe(total.Seconds())
+	}()
 	if c.logger != nil {
 		c.logger.Debugf("OpenBao request %s %s", req.Method, req.URL.Path)
 	}
@@ -105,6 +117,9 @@ func (c *Client) do(req *http.Request, into any) error {
 		}
 		return fmt.Errorf("openbao request failed: %w", err)
 	}
+
+	//convert status code to string after checking that the error IS nil.
+	statusLabel = strconv.Itoa(resp.StatusCode)
 	defer func() {
 		_ = resp.Body.Close()
 	}()
